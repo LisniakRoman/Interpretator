@@ -66,6 +66,8 @@ private:
 
     int peek();
     int get();
+    void flush_lexeme(Tokens& tokens, std::string& lexeme, 
+                      bool& is_digit, size_t start_line, size_t start_col);
 public:
     explicit Lexer(std::istream& input);
     Tokens tokenize();

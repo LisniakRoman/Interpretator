@@ -80,46 +80,76 @@ int Lexer::get() {
     return c;
 }
 
+void Lexer::flush_lexeme(Tokens& tokens, std::string& lexeme, bool& is_digit, size_t start_line, size_t start_col) {
+    if (is_digit && lexeme != "-" && lexeme != "+") {
+        try {
+            tokens.push_back(std::make_unique<NumberToken>(std::stoll(lexeme), start_line, start_col));
+        } catch(const std::out_of_range&) {
+            throw ParseError(start_line, start_col, "Number out of range");
+        }
+    } else {
+        tokens.push_back(std::make_unique<WordToken>(lexeme, start_line, start_col));
+    }
+
+    is_digit = true;
+    lexeme.clear();
+}
+
 Tokens Lexer::tokenize() {
     Tokens tokens;
-    bool is_quote = false;
+    bool is_line_quote = false, is_block_quote = false;
+    size_t start_line_quote = 1, start_col_quote = 1;
     bool is_digit = true;
     size_t start_line = line_;
     size_t start_col = column_;
     std::string lexeme;
 
+    // !!! Skip invisible utf8-BOM at the start of the file
+    if (input_.peek() == 0xEF) {
+        input_.get();
+        if (input_.peek() == 0xBB) input_.get();
+        if (input_.peek() == 0xBF) input_.get();
+    }
+
     while (peek() != std::char_traits<char>::eof()) {
+        if (std::isspace(static_cast<unsigned char>(peek()))) {
+            if (!lexeme.empty()) {
+                flush_lexeme(tokens, lexeme, is_digit, start_line, start_col);
+            }
+
+            if (peek() == '\n') {
+                is_line_quote = false;
+            }
+
+            get();
+            continue;
+        }
+
         int cur = get();
 
-        if (is_quote) {
-            if (cur == '\n') {
-                is_quote = false;
+        if (is_block_quote) {
+            if (cur == ')') {
+                is_block_quote = false;
             }
 
             continue;
         }
 
-        if (std::isspace(static_cast<unsigned char>(cur))) {
-            if (!lexeme.empty()) {
-                if (is_digit && lexeme != "-" && lexeme != "+") {
-                    try {
-                        tokens.push_back(std::make_unique<NumberToken>(std::stoll(lexeme), start_line, start_col));
-                    } catch(const std::out_of_range&) {
-                        throw ParseError(start_line, start_col, "Number out of range");
-                    }
-                } else {
-                    tokens.push_back(std::make_unique<WordToken>(lexeme, start_line, start_col));
-                }
-
-                is_digit = true;
-                lexeme.clear();
-            }
-
+        if (is_line_quote) {
             continue;
         }
 
-        if (cur == '\\') {
-            is_quote = true;
+        bool next_is_space = (peek() == std::char_traits<char>::eof() || std::isspace(static_cast<unsigned char>(peek())));
+
+        if (cur == '(' && lexeme.empty() && next_is_space) {
+            start_line_quote = line_;
+            start_col_quote = column_ - 1;
+            is_block_quote = true;
+            continue;
+        }
+
+        if (cur == '\\' && lexeme.empty()) {
+            is_line_quote = true;
             continue;
         }
         
@@ -136,20 +166,13 @@ Tokens Lexer::tokenize() {
             is_digit = false;
         }
     }
+    
+    if (is_block_quote) {
+        throw ParseError(start_line_quote, start_col_quote, "block quote haven't been closed");
+    }
 
     if (!lexeme.empty()) {
-        if (is_digit && lexeme != "-" && lexeme != "+") {
-            try {
-                tokens.push_back(std::make_unique<NumberToken>(std::stoll(lexeme), start_line, start_col));
-            } catch(const std::out_of_range&) {
-                throw ParseError(start_line, start_col, "Number out of range");
-            }
-        } else {
-            tokens.push_back(std::make_unique<WordToken>(lexeme, start_line, start_col));
-        }
-
-        is_digit = true;
-        lexeme.clear();
+        flush_lexeme(tokens, lexeme, is_digit, start_line, start_col);
     }
 
     return tokens;
